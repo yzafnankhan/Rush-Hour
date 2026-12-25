@@ -32,7 +32,7 @@ float vy = 0.0f;
 // Physics tuning parameters
 const float ACCEL = 2.4f;        // thrust added per input tick
 const float MAX_SPEED = 16.0f;   // speed cap
-const float FRICTION = 0.88f;    // velocity damping when coasting
+const float FRICTION = 0.88f    // velocity damping when coasting
 const float BOUNCE_DAMP = 0.65f; // energy retained on wall bounce
 
 // Score & gameplay state
