@@ -299,7 +299,7 @@ void MouseClicked(int button, int state, int x, int y) {
         // Left-click sets a new target orb position for extra practice/fun
         pickupX = (float)x;
         pickupY = (float)(WIN_H - y);
-        cout << "Orb moved to (" << pickupX << ", " << pickupY << ")" << endl;
+        cout << "Orb moved to (" << pickupX << ", " << pickupY << ")" <<endl;
     } else if (button == GLUT_RIGHT_BUTTON && state == GLUT_DOWN) {
         triggerBoost();
     }
