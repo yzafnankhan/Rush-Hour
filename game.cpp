@@ -3,7 +3,7 @@
 // ============================================================
 //  game.cpp  –  Rush Hour Game (Smart Wall Turning & Fast Angry Big Enemy)
 //  Features:
-//    1. Bad Ice Cream style grid ice walls + extra small blocks + outer walls
+//    1. Bad Ice Cream style grid ice walls + minimal extra small blocks + outer walls
 //    2. Two small enemies have higher speed + smart left/right/up/down turning
 //    3. Big enemy charges fast when angry, then calms for 5s to wander
 //    4. Golden Food every 5th food (2x points: 15 * 2 = 30)
@@ -148,7 +148,7 @@ void addSmallBlock(float x, float y) {
 void initIceWalls() {
     iceWalls.clear();
 
-    // Original ice walls
+    // Main grid ice walls
     addIceRow(132.0f, 560.0f, 4);
     addIceCol(132.0f, 464.0f, 2);
 
@@ -167,24 +167,9 @@ void initIceWalls() {
     addIceCol(324.0f, 312.0f, 3);
     addIceCol(648.0f, 312.0f, 3);
 
-    // Extra walls for tighter lanes
-    addIceRow(252.0f, 640.0f, 2);
-    addIceRow(672.0f, 640.0f, 2);
-    addIceRow(252.0f, 92.0f, 2);
-    addIceRow(672.0f, 92.0f, 2);
-
-    addIceCol(68.0f, 336.0f, 2);
-    addIceCol(904.0f, 336.0f, 2);
-
-    // Extra small ice blocks scattered in open pockets
-    addSmallBlock(228.0f, 420.0f);
-    addSmallBlock(768.0f, 420.0f);
-    addSmallBlock(228.0f, 288.0f);
-    addSmallBlock(768.0f, 288.0f);
+    // Reduced extra small ice blocks (kept only top/bottom center spacers)
     addSmallBlock(498.0f, 636.0f);
     addSmallBlock(498.0f, 112.0f);
-    addSmallBlock(396.0f, 384.0f);
-    addSmallBlock(600.0f, 384.0f);
 }
 
 //   Afnan
@@ -630,8 +615,9 @@ void drawIceWalls() {
 }
 
 void drawCar() {
-    DrawRoundRect((int)carX, (int)carY, CAR_SIZE, CAR_SIZE, colors[GOLD], 6);
-    DrawSquare((int)carX + 6, (int)carY + 6, CAR_SIZE - 12, colors[YELLOW]);
+    // Yellow taxi chassis with a slightly deeper gold roof/cabin accent
+    DrawRoundRect((int)carX, (int)carY, CAR_SIZE, CAR_SIZE, colors[YELLOW], 6);
+    DrawSquare((int)carX + 6, (int)carY + 6, CAR_SIZE - 12, colors[GOLD]);
 }
 
 void drawPickup() {
@@ -681,7 +667,7 @@ void drawHud() {
     DrawString(745, 795, (isBigEnemyRaging ? "BIG ENEMY: ANGRY FAST" : "BIG ENEMY: CALM (5s)"),
                (isBigEnemyRaging ? colors[SALMON] : colors[LIGHT_CYAN]));
 
-    DrawString(40, 762, "3 Lives Only | Faster Small Enemies | Extra Ice Blocks | Reach " + Num2Str(WIN_SCORE) + " to WIN",
+    DrawString(40, 762, "3 Lives Only | Faster Small Enemies | Fewer Extra Blocks | Reach " + Num2Str(WIN_SCORE) + " to WIN",
                colors[LIGHT_GRAY]);
 }
 
