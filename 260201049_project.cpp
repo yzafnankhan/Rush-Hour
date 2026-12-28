@@ -1,20 +1,26 @@
 // ============================================================
-//  Afnan  
+// Nme: Afnan Ahmad Khan, Ursham Wahab
+// Roll no. 260201049, 260201044
+// Section: A
+// Subject: Programming Fundamentals 
 //  Rush Hour (Complete Full File, OpenGL / GLUT)
 //  Controls:
-//    Arrow Keys : Snap to lane line and drive
-//    B / Space  : Nitro boost (uses fuel)
-//    H          : Horn (briefly slows nearby red traffic)
-//    P          : Pause / Resume
-//    M          : Toggle corner minimap
-//    R          : Restart match
-//    ESC        : Quit
+//    Start Screen: S = Start Game, ESC = Exit
+//    In Game:
+//      Arrow Keys : Snap to lane line and drive
+//      B / Space  : Nitro boost (uses fuel)
+//      H          : Horn (briefly slows nearby red traffic)
+//      P          : Pause / Resume
+//      M          : Toggle corner minimap
+//      R          : Restart match
+//      ESC        : Quit
 // ============================================================
 
 #include "util.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -58,6 +64,9 @@ namespace Config {
     constexpr int HIT_COOLDOWN = 26;
 
     constexpr float STOP_RADIUS = 24.0f;
+    constexpr float PASSENGER_RADIUS = 16.0f;
+    constexpr int MIN_PASSENGERS = 3;
+    constexpr int MAX_PASSENGERS = 5;
     constexpr float PI = 3.14159265f;
 
     constexpr int BTN_W = 180;
@@ -65,6 +74,12 @@ namespace Config {
     constexpr int RESTART_X = WIN_W / 2 - 200;
     constexpr int EXIT_X    = WIN_W / 2 + 20;
     constexpr int BTN_Y     = 275;
+
+    constexpr int START_BTN_X = WIN_W / 2 - 200;
+    constexpr int START_BTN_Y = 165;
+    constexpr int MENU_EXIT_X = WIN_W / 2 + 20;
+    constexpr int MENU_EXIT_Y = 165;
+    constexpr int LEADERBOARD_COUNT = 5;
 }
 
 // ----- structs (Ursham) -----
@@ -86,6 +101,12 @@ struct RedVehicle {
 struct FareStop {
     float x, y;
     bool vip;
+};
+
+struct Passenger {
+    float x, y;
+    bool vip;
+    bool active;
 };
 
 struct ParkingBay {
@@ -143,10 +164,16 @@ struct MatchState {
     bool minimap;
 };
 
+struct LeaderboardEntry {
+    string name;
+    int score;
+};
+
 // global game data
 
 vector<BuildingBlock> blocks;
 vector<RedVehicle> vehicles;
+vector<Passenger> passengers;
 vector<ParkingBay> bays;
 vector<FuelPump> pumps;
 vector<Signal> signals;
@@ -158,9 +185,13 @@ FareStop pickupStop;
 FareStop dropoffStop;
 Toast toast;
 
+bool onStartScreen = true;
+bool scoreRecordedForMatch = false;
+vector<LeaderboardEntry> leaderboard;
+const char* HIGHSCORE_FILE = "highscores.txt";
+
 // ----- small helper functions (Afnan) -----
 
-// do two rectangles touch?
 bool overlaps(float ax, float ay, float aw, float ah,
               float bx, float by, float bw, float bh) {
     return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
@@ -170,7 +201,6 @@ bool insideRect(float px, float py, float rx, float ry, float rw, float rh) {
     return px >= rx && px <= rx + rw && py >= ry && py <= ry + rh;
 }
 
-// which lane is nearest to this position
 int closestLane(float coord, const float lanes[], int count) {
     int idx = 0;
     float best = fabs(coord - lanes[0]);
@@ -243,9 +273,59 @@ void SetCanvasSize(int width, int height) {
     glLoadIdentity();
 }
 
-// ----- building the map and traffic (Ursham) -----
+// ----- leaderboard file helpers -----
 
-// buildings fill the gaps between the roads
+void sortLeaderboard() {
+    sort(leaderboard.begin(), leaderboard.end(),
+         [](const LeaderboardEntry &a, const LeaderboardEntry &b) {
+             return a.score > b.score;
+         });
+    if (static_cast<int>(leaderboard.size()) > Config::LEADERBOARD_COUNT) {
+        leaderboard.resize(Config::LEADERBOARD_COUNT);
+    }
+}
+
+void loadLeaderboard() {
+    leaderboard.clear();
+    ifstream fin(HIGHSCORE_FILE);
+    if (fin.is_open()) {
+        string name;
+        int pts;
+        while (static_cast<int>(leaderboard.size()) < Config::LEADERBOARD_COUNT &&
+               fin >> name >> pts) {
+            leaderboard.push_back({name, pts});
+        }
+        fin.close();
+    }
+    while (static_cast<int>(leaderboard.size()) < Config::LEADERBOARD_COUNT) {
+        leaderboard.push_back({"---", 0});
+    }
+    sortLeaderboard();
+}
+
+void saveLeaderboard() {
+    ofstream fout(HIGHSCORE_FILE, ios::trunc);
+    if (!fout.is_open()) return;
+    for (const auto &entry : leaderboard) {
+        fout << entry.name << " " << entry.score << "\n";
+    }
+    fout.close();
+}
+
+void recordCurrentScore() {
+    if (scoreRecordedForMatch) return;
+    scoreRecordedForMatch = true;
+
+    if (static_cast<int>(leaderboard.size()) < Config::LEADERBOARD_COUNT) {
+        loadLeaderboard();
+    }
+    leaderboard.push_back({"Afnan", match.score});
+    sortLeaderboard();
+    saveLeaderboard();
+}
+
+// ----- building the map, passengers and traffic (Ursham) -----
+
 void buildBlocks() {
     blocks.clear();
     constexpr float mx = 36.0f;
@@ -322,7 +402,6 @@ void buildSignals() {
     }
 }
 
-// random junction, not too close to the last one
 FareStop chooseStop(const FareStop &avoid) {
     vector<FareStop> pool;
     for (int i = 0; i < Config::H_LANE_COUNT; ++i) {
@@ -341,6 +420,61 @@ FareStop chooseStop(const FareStop &avoid) {
     }
     if (pool.empty()) return {Config::V_LANES[3], Config::H_LANES[0], false};
     return pool[rand() % pool.size()];
+}
+
+int countActivePassengers() {
+    int count = 0;
+    for (const auto &p : passengers) {
+        if (p.active) ++count;
+    }
+    return count;
+}
+
+bool isPassengerSpotFree(float x, float y) {
+    if (hitsAnyBlock(x - Config::PASSENGER_RADIUS, y - Config::PASSENGER_RADIUS,
+                     Config::PASSENGER_RADIUS * 2.0f, Config::PASSENGER_RADIUS * 2.0f, 4.0f)) {
+        return false;
+    }
+    if (hypot(x - taxiCentreX(), y - taxiCentreY()) < 90.0f) return false;
+    for (const auto &bay : bays) {
+        if (insideRect(x, y, bay.x, bay.y, bay.w, bay.h)) return false;
+    }
+    for (const auto &pump : pumps) {
+        if (hypot(x - pump.x, y - pump.y) < pump.radius + 26.0f) return false;
+    }
+    for (const auto &p : passengers) {
+        if (p.active && hypot(x - p.x, y - p.y) < 85.0f) return false;
+    }
+    return true;
+}
+
+void spawnPassenger() {
+    vector<pair<float, float>> spots;
+    for (int i = 0; i < Config::H_LANE_COUNT; ++i) {
+        for (int j = 0; j < Config::V_LANE_COUNT; ++j) {
+            float x = Config::V_LANES[j];
+            float y = Config::H_LANES[i];
+            if (isPassengerSpotFree(x, y)) spots.push_back({x, y});
+        }
+    }
+    if (spots.empty()) return;
+    auto chosen = spots[rand() % spots.size()];
+    passengers.push_back({chosen.first, chosen.second, (rand() % 4 == 0), true});
+}
+
+void ensurePassengerCount() {
+    passengers.erase(
+        remove_if(passengers.begin(), passengers.end(),
+                  [](const Passenger &p) { return !p.active; }),
+        passengers.end());
+
+    int desired = Config::MIN_PASSENGERS + (rand() % (Config::MAX_PASSENGERS - Config::MIN_PASSENGERS + 1));
+    while (countActivePassengers() < Config::MIN_PASSENGERS ||
+           (countActivePassengers() < desired && static_cast<int>(passengers.size()) < Config::MAX_PASSENGERS)) {
+        size_t before = passengers.size();
+        spawnPassenger();
+        if (passengers.size() == before) break;
+    }
 }
 
 void buildVehicles() {
@@ -366,8 +500,8 @@ void buildVehicles() {
     }
 }
 
-// reset everything for a new game
 void startNewMatch() {
+    scoreRecordedForMatch = false;
     match = {0, Config::MAX_LIVES, 0, 0, 0, Config::INITIAL_TIME_TICKS,
              0, 0, 0, 0, false, false, false, false, true};
 
@@ -376,22 +510,30 @@ void startNewMatch() {
             0.0f, 0.0f, 0.0f, true, 1, Config::MAX_FUEL, false, false};
 
     sparks.clear();
+    passengers.clear();
     buildBlocks();
     buildParkingBays();
     buildFuelPumps();
     buildSignals();
     buildVehicles();
 
-    pickupStop = {Config::V_LANES[0], Config::H_LANES[3], false};
+    passengers.push_back({Config::V_LANES[0], Config::H_LANES[3], false, true});
+    ensurePassengerCount();
+
+    pickupStop = {passengers[0].x, passengers[0].y, passengers[0].vip};
     dropoffStop = chooseStop(pickupStop);
     showToast("PICK UP FARE! PARK & FUEL = SAFE", SPRING_GREEN, 30);
 }
 
+void launchGameFromMenu() {
+    onStartScreen = false;
+    startNewMatch();
+}
+
 // ----- controls and game logic (Afnan) -----
 
-// speed boost, costs fuel
 void useNitro() {
-    if (match.paused || match.lost || match.won) return;
+    if (onStartScreen || match.paused || match.lost || match.won) return;
     if (taxi.fuel < Config::BOOST_COST) {
         showToast("LOW FUEL! USE PUMP OR PARK BAY", RED, 18);
         return;
@@ -410,9 +552,8 @@ void useNitro() {
     showToast("NITRO BOOST!", YELLOW, 12);
 }
 
-// slows down traffic near the taxi
 void honkHorn() {
-    if (match.paused || match.lost || match.won || match.hornCooldown > 0) return;
+    if (onStartScreen || match.paused || match.lost || match.won || match.hornCooldown > 0) return;
     match.hornCooldown = Config::HORN_COOLDOWN;
 
     float tx = taxiCentreX();
@@ -434,7 +575,6 @@ void honkHorn() {
               slowed > 0 ? LIGHT_CYAN : WHITE, 14);
 }
 
-// push the taxi out on the side with the smallest overlap
 void bounceOffBlocks() {
     for (const auto &b : blocks) {
         if (!overlaps(taxi.x, taxi.y, Config::TAXI_W, Config::TAXI_H,
@@ -492,7 +632,6 @@ void stepSparks() {
     }
 }
 
-// move along the current lane and stop at walls
 void moveTaxi() {
     if (taxi.horizontalLine) {
         taxi.x += taxi.vx;
@@ -518,7 +657,6 @@ void moveTaxi() {
     else taxi.x = Config::V_LANES[taxi.laneIndex] - Config::TAXI_W * 0.5f;
 }
 
-// parking bays and pumps: refuel and protect the taxi
 bool updateSafeZone() {
     bool wasSafe = taxi.inSafeBay || taxi.atFuelPump;
     taxi.inSafeBay = taxiInParkingBay();
@@ -553,7 +691,6 @@ bool updateSafeZone() {
     return isSafe;
 }
 
-// lose 5 points for driving fast through a red
 void checkRedLight(bool isSafe) {
     float centreX = taxiCentreX();
     float centreY = taxiCentreY();
@@ -573,7 +710,6 @@ void checkRedLight(bool isSafe) {
     }
 }
 
-// hitting a red car or bus costs a life
 void checkCrash(bool isSafe) {
     float centreX = taxiCentreX();
     float centreY = taxiCentreY();
@@ -590,6 +726,7 @@ void checkCrash(bool isSafe) {
                 if (match.lives <= 0) {
                     match.lives = 0;
                     match.lost = true;
+                    recordCurrentScore();
                 } else {
                     showToast("CRASH! -1 LIFE", RED, 20);
                 }
@@ -599,18 +736,24 @@ void checkCrash(bool isSafe) {
     }
 }
 
-// pick up the passenger, or drop them off
 void handleFare() {
     float centreX = taxiCentreX();
     float centreY = taxiCentreY();
 
     if (!match.hasFare) {
-        if (hypot(centreX - pickupStop.x, centreY - pickupStop.y) < Config::STOP_RADIUS + 24.0f) {
-            match.hasFare = true;
-            match.score += Config::PICKUP_REWARD;
-            dropoffStop = chooseStop(pickupStop);
-            emitSparks(pickupStop.x, pickupStop.y, 12, SPRING_GREEN, 4.5f);
-            showToast(dropoffStop.vip ? "VIP FARE! HEAD TO DROP-OFF" : "FARE PICKED UP!", GOLD, 24);
+        for (auto &p : passengers) {
+            if (!p.active) continue;
+            if (hypot(centreX - p.x, centreY - p.y) < Config::PASSENGER_RADIUS + 26.0f) {
+                p.active = false;
+                pickupStop = {p.x, p.y, p.vip};
+                match.hasFare = true;
+                match.score += Config::PICKUP_REWARD;
+                dropoffStop = chooseStop(pickupStop);
+                ensurePassengerCount();
+                emitSparks(p.x, p.y, 12, SPRING_GREEN, 4.5f);
+                showToast(dropoffStop.vip ? "VIP FARE! HEAD TO DROP-OFF" : "FARE PICKED UP!", GOLD, 24);
+                break;
+            }
         }
     } else {
         if (hypot(centreX - dropoffStop.x, centreY - dropoffStop.y) < Config::STOP_RADIUS + 24.0f) {
@@ -626,14 +769,15 @@ void handleFare() {
 
             emitSparks(dropoffStop.x, dropoffStop.y, 16, GOLD, 5.5f);
             showToast("DROPPED! +" + Num2Str(gained) + " PTS", GOLD, 25);
-            pickupStop = chooseStop(dropoffStop);
+            ensurePassengerCount();
+            pickupStop = passengers.empty() ? chooseStop(dropoffStop)
+                                          : FareStop{passengers[0].x, passengers[0].y, passengers[0].vip};
         }
     }
 }
 
-// runs once every 100 ms
 void stepWorld() {
-    if (match.paused || match.lost || match.won) return;
+    if (onStartScreen || match.paused || match.lost || match.won) return;
 
     ++match.tickCount;
     if (match.hitCooldown > 0) --match.hitCooldown;
@@ -645,9 +789,11 @@ void stepWorld() {
     if (--match.timeTicks <= 0) {
         match.timeTicks = 0;
         match.lost = true;
+        recordCurrentScore();
         return;
     }
 
+    ensurePassengerCount();
     stepSignals();
     stepVehicles();
     stepSparks();
@@ -661,10 +807,39 @@ void stepWorld() {
     if (match.score >= Config::TARGET_SCORE) {
         match.won = true;
         taxi.vx = taxi.vy = 0.0f;
+        recordCurrentScore();
     }
 }
 
 // ----- drawing (Ursham) -----
+
+void renderStartLeaderboardScreen() {
+    DrawRoundRect(36, 36, Config::WIN_W - 72, Config::WIN_H - 72, colors[DARK_SLATE_GRAY], 16);
+    DrawRoundRect(52, 52, Config::WIN_W - 104, Config::WIN_H - 104, colors[SLATE_GRAY], 14);
+
+    DrawString(Config::WIN_W / 2 - 115, 710, "RUSH HOUR", colors[YELLOW]);
+    DrawString(Config::WIN_W / 2 - 125, 650, "TOP 5 LEADERBOARD", colors[SPRING_GREEN]);
+
+    int boxW = 540, boxH = 310;
+    int boxX = (Config::WIN_W - boxW) / 2;
+    int boxY = 300;
+    DrawRoundRect(boxX, boxY, boxW, boxH, colors[BLACK], 12);
+
+    for (size_t i = 0; i < leaderboard.size(); ++i) {
+        int rowY = boxY + boxH - 55 - static_cast<int>(i) * 52;
+        string line = Num2Str(static_cast<int>(i) + 1) + ".  " +
+                      leaderboard[i].name + "   -   " + Num2Str(leaderboard[i].score);
+        DrawString(boxX + 60, rowY, line, (i == 0) ? colors[GOLD] : colors[WHITE]);
+    }
+
+    DrawRoundRect(Config::START_BTN_X, Config::START_BTN_Y, Config::BTN_W, Config::BTN_H,
+                  colors[SPRING_GREEN], 10);
+    DrawString(Config::START_BTN_X + 44, Config::START_BTN_Y + 20, "START [S]", colors[BLACK]);
+
+    DrawRoundRect(Config::MENU_EXIT_X, Config::MENU_EXIT_Y, Config::BTN_W, Config::BTN_H,
+                  colors[RED], 10);
+    DrawString(Config::MENU_EXIT_X + 42, Config::MENU_EXIT_Y + 20, "EXIT [ESC]", colors[WHITE]);
+}
 
 void renderRoads() {
     DrawRoundRect(static_cast<int>(Config::ROAD_LEFT), static_cast<int>(Config::ROAD_BOTTOM),
@@ -732,15 +907,26 @@ void renderSignalsAndPumps() {
 }
 
 void renderStopsAndVehicles() {
-    const FareStop &target = match.hasFare ? dropoffStop : pickupStop;
-    int col = match.hasFare ? (target.vip ? GOLD : YELLOW) : SPRING_GREEN;
     int pulse = (match.tickCount % 6 < 3) ? 3 : 0;
 
-    DrawCircle(static_cast<int>(target.x), static_cast<int>(target.y),
-               static_cast<int>(Config::STOP_RADIUS) + pulse, colors[col]);
-    DrawCircle(static_cast<int>(target.x), static_cast<int>(target.y), 9, colors[WHITE]);
-    DrawString(static_cast<int>(target.x) - 30, static_cast<int>(target.y) + 28,
-               match.hasFare ? (target.vip ? "VIP DROP" : "DROP-OFF") : "PICKUP", colors[col]);
+    if (!match.hasFare) {
+        for (const auto &p : passengers) {
+            if (!p.active) continue;
+            int col = p.vip ? GOLD : YELLOW;
+            DrawCircle(static_cast<int>(p.x), static_cast<int>(p.y),
+                       static_cast<int>(Config::PASSENGER_RADIUS) + pulse, colors[col]);
+            DrawCircle(static_cast<int>(p.x), static_cast<int>(p.y), 6, colors[BLACK]);
+            DrawString(static_cast<int>(p.x) - 14, static_cast<int>(p.y) + 21,
+                       p.vip ? "VIP" : "PAX", colors[col]);
+        }
+    } else {
+        int col = dropoffStop.vip ? GOLD : SPRING_GREEN;
+        DrawCircle(static_cast<int>(dropoffStop.x), static_cast<int>(dropoffStop.y),
+                   static_cast<int>(Config::STOP_RADIUS) + pulse, colors[col]);
+        DrawCircle(static_cast<int>(dropoffStop.x), static_cast<int>(dropoffStop.y), 9, colors[WHITE]);
+        DrawString(static_cast<int>(dropoffStop.x) - 30, static_cast<int>(dropoffStop.y) + 28,
+                   dropoffStop.vip ? "VIP DROP" : "DROP-OFF", colors[col]);
+    }
 
     for (const auto &v : vehicles) {
         int x = static_cast<int>(v.x), y = static_cast<int>(v.y);
@@ -800,29 +986,38 @@ void renderMinimap() {
         DrawCircle(mx + static_cast<int>((v.x - Config::ROAD_LEFT) * sx),
                    my + static_cast<int>((v.y - Config::ROAD_BOTTOM) * sy), 2, colors[RED]);
     }
-    const FareStop &pt = match.hasFare ? dropoffStop : pickupStop;
-    DrawCircle(mx + static_cast<int>((pt.x - Config::ROAD_LEFT) * sx),
-               my + static_cast<int>((pt.y - Config::ROAD_BOTTOM) * sy),
-               3, colors[match.hasFare ? GOLD : SPRING_GREEN]);
+    if (!match.hasFare) {
+        for (const auto &p : passengers) {
+            if (!p.active) continue;
+            DrawCircle(mx + static_cast<int>((p.x - Config::ROAD_LEFT) * sx),
+                       my + static_cast<int>((p.y - Config::ROAD_BOTTOM) * sy),
+                       3, p.vip ? colors[GOLD] : colors[YELLOW]);
+        }
+    } else {
+        DrawCircle(mx + static_cast<int>((dropoffStop.x - Config::ROAD_LEFT) * sx),
+                   my + static_cast<int>((dropoffStop.y - Config::ROAD_BOTTOM) * sy),
+                   3, colors[SPRING_GREEN]);
+    }
     DrawCircle(mx + static_cast<int>((taxi.x - Config::ROAD_LEFT) * sx),
                my + static_cast<int>((taxi.y - Config::ROAD_BOTTOM) * sy),
                4, colors[YELLOW]);
 }
 
-// score, lives, time and fuel at the top
 void renderHud() {
     int secs = (match.timeTicks + 9) / 10;
     int fuel = static_cast<int>(taxi.fuel);
+    int paxCount = countActivePassengers();
     bool isSafe = taxi.inSafeBay || taxi.atFuelPump;
     string zoneLabel = taxi.atFuelPump ? "SAFE FUEL" : (taxi.inSafeBay ? "SAFE PARK" : "ON ROAD");
 
     DrawString(36, 798, "SCORE: " + Num2Str(match.score) + "/" + Num2Str(Config::TARGET_SCORE), colors[YELLOW]);
-    DrawString(205, 798, "LIVES: " + Num2Str(match.lives) + "/" + Num2Str(Config::MAX_LIVES), colors[SPRING_GREEN]);
-    DrawString(335, 798, "FARES: " + Num2Str(match.faresDone), colors[WHITE]);
-    DrawString(450, 798, "COMBO: x" + Num2Str(max(1, match.combo)), colors[GOLD]);
-    DrawString(570, 798, "TIME: " + Num2Str(secs) + "s", secs <= 15 ? colors[RED] : colors[GOLD]);
-    DrawString(685, 798, "FUEL: " + Num2Str(fuel) + "%", fuel < 25 ? colors[RED] : colors[LIGHT_CYAN]);
-    DrawString(815, 798, zoneLabel, isSafe ? colors[SPRING_GREEN] : colors[LIGHT_GRAY]);
+    DrawString(195, 798, "LIVES: " + Num2Str(match.lives) + "/" + Num2Str(Config::MAX_LIVES), colors[SPRING_GREEN]);
+    DrawString(315, 798, "PAX: " + Num2Str(paxCount), colors[YELLOW]);
+    DrawString(405, 798, "FARES: " + Num2Str(match.faresDone), colors[WHITE]);
+    DrawString(515, 798, "COMBO: x" + Num2Str(max(1, match.combo)), colors[GOLD]);
+    DrawString(625, 798, "TIME: " + Num2Str(secs) + "s", secs <= 15 ? colors[RED] : colors[GOLD]);
+    DrawString(725, 798, "FUEL: " + Num2Str(fuel) + "%", fuel < 25 ? colors[RED] : colors[LIGHT_CYAN]);
+    DrawString(845, 798, zoneLabel, isSafe ? colors[SPRING_GREEN] : colors[LIGHT_GRAY]);
 
     DrawString(36, 764,
                "Arrows: Line Drive | B/Space: Nitro | H: Horn | PARK & FUEL: Safe | P: Pause | M: Map | R: Restart",
@@ -834,7 +1029,6 @@ void renderHud() {
     }
 }
 
-// win / game over box (Afnan)
 void renderEndOverlay(const string &title, int titleColor) {
     constexpr int pw = 540, ph = 320;
     constexpr int px = (Config::WIN_W - pw) / 2, py = 225;
@@ -855,6 +1049,12 @@ void renderEndOverlay(const string &title, int titleColor) {
 void GameDisplay() {
     glClearColor(0.08f, 0.10f, 0.13f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
+
+    if (onStartScreen) {
+        renderStartLeaderboardScreen();
+        glutSwapBuffers();
+        return;
+    }
 
     renderRoads();
     renderBlocks();
@@ -884,7 +1084,7 @@ void GameDisplay() {
 // ----- input, timer and main (Ursham) -----
 
 void NonPrintableKeys(int key, int, int) {
-    if (match.paused || match.lost || match.won) return;
+    if (onStartScreen || match.paused || match.lost || match.won) return;
 
     float cx = taxiCentreX();
     float cy = taxiCentreY();
@@ -907,6 +1107,15 @@ void NonPrintableKeys(int key, int, int) {
 
 void PrintableKeys(unsigned char key, int, int) {
     if (key == 27) exit(0);
+
+    if (onStartScreen) {
+        if (key == 's' || key == 'S') {
+            launchGameFromMenu();
+            glutPostRedisplay();
+        }
+        return;
+    }
+
     if (key == 'r' || key == 'R') { startNewMatch(); glutPostRedisplay(); return; }
     if (key == 'p' || key == 'P') { match.paused = !match.paused; glutPostRedisplay(); return; }
     if (key == 'm' || key == 'M') { match.minimap = !match.minimap; glutPostRedisplay(); return; }
@@ -925,9 +1134,22 @@ void MouseMoved(int, int) { glutPostRedisplay(); }
 void MousePressedAndMoved(int, int) { glutPostRedisplay(); }
 
 void MouseClicked(int button, int state, int x, int y) {
+    float gx = static_cast<float>(x);
+    float gy = static_cast<float>(Config::WIN_H - y);
+
+    if (onStartScreen) {
+        if (button == GLUT_LEFT_BUTTON && state == GLUT_DOWN) {
+            if (insideRect(gx, gy, Config::START_BTN_X, Config::START_BTN_Y, Config::BTN_W, Config::BTN_H)) {
+                launchGameFromMenu();
+            } else if (insideRect(gx, gy, Config::MENU_EXIT_X, Config::MENU_EXIT_Y, Config::BTN_W, Config::BTN_H)) {
+                exit(0);
+            }
+        }
+        glutPostRedisplay();
+        return;
+    }
+
     if (button == GLUT_LEFT_BUTTON && state == GLUT_DOWN && (match.lost || match.won)) {
-        float gx = static_cast<float>(x);
-        float gy = static_cast<float>(Config::WIN_H - y);
         if (insideRect(gx, gy, Config::RESTART_X, Config::BTN_Y, Config::BTN_W, Config::BTN_H)) startNewMatch();
         else if (insideRect(gx, gy, Config::EXIT_X, Config::BTN_Y, Config::BTN_W, Config::BTN_H)) exit(0);
     } else if (button == GLUT_RIGHT_BUTTON && state == GLUT_DOWN) {
@@ -938,7 +1160,9 @@ void MouseClicked(int button, int state, int x, int y) {
 
 int main(int argc, char* argv[]) {
     InitRandomizer();
+    loadLeaderboard();
     startNewMatch();
+    onStartScreen = true;
 
     glutInit(&argc, argv);
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGBA);
